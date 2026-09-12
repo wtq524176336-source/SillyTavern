@@ -246,7 +246,9 @@ export const reasoning_effort_types = {
 
 const DEEPSEEK_MODELS = ['deepseek-v4-flash', 'deepseek-v4-pro'];
 const DEEPSEEK_DEFAULT_MODEL = DEEPSEEK_MODELS[0];
-const DEEPSEEK_REASONING_EFFORTS = [reasoning_effort_types.high, reasoning_effort_types.max];
+// 思考强度表面取值。映射：none 关闭思考；minimal/low→low；medium/high/xhigh→high；max→max（由后端转换为实际档位）。
+const DEEPSEEK_REASONING_EFFORTS = ['none', 'minimal', reasoning_effort_types.low, reasoning_effort_types.medium, reasoning_effort_types.high, 'xhigh', reasoning_effort_types.max];
+const DEEPSEEK_DEFAULT_REASONING_EFFORT = reasoning_effort_types.high;
 const OPENCODE_OPENAI_MODELS = ['glm-5.1', 'glm-5', 'kimi-k2.5', 'kimi-k2.6', 'mimo-v2-pro', 'mimo-v2-omni', 'mimo-v2.5-pro', 'mimo-v2.5', 'qwen3.5-plus', 'deepseek-v4-pro', 'deepseek-v4-flash'];
 const OPENCODE_ANTHROPIC_MODELS = ['minimax-m3', 'minimax-m2.7', 'minimax-m2.5', 'qwen3.7-max', 'qwen3.7-plus', 'qwen3.6-plus'];
 const OPENCODE_MODELS = [...OPENCODE_OPENAI_MODELS, ...OPENCODE_ANTHROPIC_MODELS];
@@ -316,6 +318,7 @@ export const settingsToUpdate = {
     electronhub_group_models: ['#electronhub_group_models', 'electronhub_group_models', false, true],
     nanogpt_model: ['#model_nanogpt_select', 'nanogpt_model', false, true],
     deepseek_model: ['#model_deepseek_select', 'deepseek_model', false, true],
+    deepseek_reasoning_effort: ['#deepseek_reasoning_effort', 'deepseek_reasoning_effort', false, true],
     opencode_model: ['#model_opencode_select', 'opencode_model', false, true],
     nvidia_model: ['#model_nvidia_select', 'nvidia_model', false, true],
     aimlapi_model: ['#model_aimlapi_select', 'aimlapi_model', false, true],
@@ -428,6 +431,7 @@ const default_settings = {
     electronhub_group_models: false,
     nanogpt_model: 'gpt-4o-mini',
     deepseek_model: DEEPSEEK_DEFAULT_MODEL,
+    deepseek_reasoning_effort: DEEPSEEK_DEFAULT_REASONING_EFFORT,
     opencode_model: OPENCODE_DEFAULT_MODEL,
     nvidia_model: NVIDIA_DEFAULT_MODEL,
     aimlapi_model: 'chatgpt-4o-latest',
@@ -533,7 +537,7 @@ function normalizeDeepSeekModel(model) {
 }
 
 function normalizeDeepSeekReasoningEffort(reasoningEffort) {
-    return DEEPSEEK_REASONING_EFFORTS.includes(reasoningEffort) ? reasoningEffort : reasoning_effort_types.high;
+    return DEEPSEEK_REASONING_EFFORTS.includes(reasoningEffort) ? reasoningEffort : DEEPSEEK_DEFAULT_REASONING_EFFORT;
 }
 
 function isOpenCodeAnthropicModel(model = null) {
@@ -545,18 +549,8 @@ function isNvidiaMaxReasoningModel(model = null) {
 }
 
 function setReasoningEffortControls() {
-    const isDeepSeek = oai_settings.chat_completion_source === chat_completion_sources.DEEPSEEK;
     const isNvidiaMaxReasoning = oai_settings.chat_completion_source === chat_completion_sources.NVIDIA && isNvidiaMaxReasoningModel();
 
-    $('#openai_reasoning_effort option').each(function () {
-        const value = String($(this).val());
-        const isAllowed = !isDeepSeek || DEEPSEEK_REASONING_EFFORTS.includes(value);
-        $(this).prop('disabled', !isAllowed).toggle(isAllowed);
-    });
-
-    if (isDeepSeek) {
-        oai_settings.reasoning_effort = normalizeDeepSeekReasoningEffort(oai_settings.reasoning_effort);
-    }
     if (isNvidiaMaxReasoning) {
         oai_settings.reasoning_effort = reasoning_effort_types.max;
     }
@@ -2493,7 +2487,7 @@ function getReasoningEffort(settings = null, model = null) {
     model = model ?? getChatCompletionModel(settings);
 
     if (settings.chat_completion_source === chat_completion_sources.DEEPSEEK) {
-        return normalizeDeepSeekReasoningEffort(settings.reasoning_effort);
+        return normalizeDeepSeekReasoningEffort(settings.deepseek_reasoning_effort);
     }
     if (settings.chat_completion_source === chat_completion_sources.NVIDIA && isNvidiaMaxReasoningModel(model)) {
         return reasoning_effort_types.max;
@@ -2956,51 +2950,96 @@ async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null } =
     const { generate_data, stream, canMultiSwipe } = await createGenerationParameters(oai_settings, model, type, messages, { jsonSchema });
     await eventSource.emit(event_types.CHAT_COMPLETION_SETTINGS_READY, generate_data);
 
+    const isClaude = generate_data.chat_completion_source === chat_completion_sources.CLAUDE;
+    if (isClaude) generate_data.request_id = uuidv4();
+    /** Explicitly cancels the upstream Claude request independently of the aborted stream. */
+    async function cancelClaudeRequest() {
+        try {
+            const cancellation = await fetch('/api/backends/chat-completions/claude/cancel', {
+                method: 'POST',
+                headers: getRequestHeaders(),
+                body: JSON.stringify({ request_id: generate_data.request_id }),
+                keepalive: true,
+            });
+            if (!cancellation.ok) throw new Error(cancellation.statusText);
+        } catch (error) {
+            console.error('Claude upstream cancellation failed:', error);
+            toastr.warning('未能确认后端取消，请检查 SillyTavern 服务连接。');
+        }
+    }
+    signal.throwIfAborted();
+    if (isClaude) signal.addEventListener('abort', cancelClaudeRequest, { once: true });
     const generate_url = '/api/backends/chat-completions/generate';
-    const response = await fetch(generate_url, {
-        method: 'POST',
-        body: JSON.stringify(generate_data),
-        headers: getRequestHeaders(),
-        signal: signal,
-    });
+    let response;
+    try {
+        response = await fetch(generate_url, {
+            method: 'POST',
+            body: JSON.stringify(generate_data),
+            headers: getRequestHeaders(),
+            signal: signal,
+        });
+    } catch (error) {
+        signal.removeEventListener('abort', cancelClaudeRequest);
+        throw error;
+    }
 
     if (!response.ok) {
+        signal.removeEventListener('abort', cancelClaudeRequest);
         tryParseStreamingError(response, await response.text());
         throw new Error(`Got response status ${response.status}`);
     }
     if (stream) {
         const eventStream = getEventSourceStream();
-        response.body.pipeThrough(eventStream);
+        response.body.pipeThrough(eventStream, { signal });
         const reader = eventStream.readable.getReader();
+        /** Reads SSE events and closes the response when generation stops early. */
         return async function* streamData() {
             let text = '';
             const swipes = [];
             const toolCalls = [];
             const state = { reasoning: '', images: [], signature: '', toolSignatures: {} };
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) return;
-                const rawData = value.data;
-                if (rawData === '[DONE]') return;
-                tryParseStreamingError(response, rawData);
-                const parsed = JSON.parse(rawData);
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) return;
+                    const rawData = value.data;
+                    if (rawData === '[DONE]') return;
+                    tryParseStreamingError(response, rawData);
+                    const parsed = JSON.parse(rawData);
 
-                if (canMultiSwipe && Array.isArray(parsed?.choices) && parsed?.choices?.[0]?.index > 0) {
-                    const swipeIndex = parsed.choices[0].index - 1;
-                    // FIXME: state.reasoning should be an array to support multi-swipe
-                    swipes[swipeIndex] = (swipes[swipeIndex] || '') + getStreamingReply(parsed, state, { overrideShowThoughts: false });
-                } else {
-                    text += getStreamingReply(parsed, state);
+                    if (canMultiSwipe && Array.isArray(parsed?.choices) && parsed?.choices?.[0]?.index > 0) {
+                        const swipeIndex = parsed.choices[0].index - 1;
+                        // FIXME: state.reasoning should be an array to support multi-swipe
+                        swipes[swipeIndex] = (swipes[swipeIndex] || '') + getStreamingReply(parsed, state, { overrideShowThoughts: false });
+                    } else {
+                        text += getStreamingReply(parsed, state);
+                    }
+
+                    ToolManager.parseToolCalls(toolCalls, parsed, state.toolSignatures);
+
+                    yield { text, swipes: swipes, logprobs: parseChatCompletionLogprobs(parsed), toolCalls: toolCalls, state: state };
                 }
-
-                ToolManager.parseToolCalls(toolCalls, parsed, state.toolSignatures);
-
-                yield { text, swipes: swipes, logprobs: parseChatCompletionLogprobs(parsed), toolCalls: toolCalls, state: state };
+            } finally {
+                signal.removeEventListener('abort', cancelClaudeRequest);
+                try {
+                    await reader.cancel();
+                } catch (error) {
+                    if (!signal.aborted) {
+                        console.debug('SSE reader cleanup:', error);
+                    }
+                } finally {
+                    reader.releaseLock();
+                }
             }
         };
     }
     else {
-        const data = await response.json();
+        let data;
+        try {
+            data = await response.json();
+        } finally {
+            signal.removeEventListener('abort', cancelClaudeRequest);
+        }
 
         checkQuotaError(data);
         checkModerationError(data);
@@ -4157,10 +4196,9 @@ function loadOpenAISettings(data, settings) {
     }
 
     oai_settings.deepseek_model = normalizeDeepSeekModel(oai_settings.deepseek_model);
-    if (oai_settings.chat_completion_source === chat_completion_sources.DEEPSEEK) {
-        oai_settings.reasoning_effort = normalizeDeepSeekReasoningEffort(oai_settings.reasoning_effort);
-    }
+    oai_settings.deepseek_reasoning_effort = normalizeDeepSeekReasoningEffort(oai_settings.deepseek_reasoning_effort);
     $('#model_deepseek_select').val(oai_settings.deepseek_model);
+    $('#deepseek_reasoning_effort').val(oai_settings.deepseek_reasoning_effort);
     $('#openai_reasoning_effort').val(oai_settings.reasoning_effort);
 
     $(`#settings_preset_openai option[value="${openai_setting_names[oai_settings.preset_settings_openai]}"]`).prop('selected', true);
@@ -4244,9 +4282,53 @@ function setContinuePostfixControls() {
     $('#continue_postfix_display').text(checkedItemText);
 }
 
+let claudeFallbackModels;
+
+/** Loads Claude models, falling back to the original options only on failure. */
+async function loadClaudeModels() {
+    const select = $('#model_claude_select');
+    claudeFallbackModels ??= Array.from(select[0].options, option => ({ id: option.value, display_name: option.text }));
+    cancelStatusCheck('Refreshing Claude models');
+    const sourceSignal = abortStatusCheck.signal;
+    let models;
+    try {
+        const response = await fetch('/api/backends/chat-completions/claude/models', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ reverse_proxy: oai_settings.reverse_proxy }),
+            signal: AbortSignal.any([sourceSignal, AbortSignal.timeout(3000)]),
+        });
+        if (!response.ok) throw new Error(response.statusText);
+        const result = await response.json();
+        if (!Array.isArray(result.data) || !result.data.length || result.data.some(model => typeof model.id !== 'string' || !model.id)) {
+            throw new Error('Invalid Claude model list');
+        }
+        models = result.data;
+    } catch (error) {
+        if (sourceSignal.aborted) return;
+        console.debug('Claude model discovery failed:', error);
+        models = claudeFallbackModels;
+    }
+    if (sourceSignal.aborted || oai_settings.chat_completion_source !== chat_completion_sources.CLAUDE) return;
+    setOnlineStatus(models === claudeFallbackModels ? t`Key saved; press "Test Message" to verify.` : t`Valid`);
+    model_list = models;
+    select.empty();
+    for (const model of models) {
+        select.append(new Option(model.display_name || model.id, model.id));
+    }
+    const selected = models.some(model => model.id === oai_settings.claude_model)
+        ? oai_settings.claude_model : models[0].id;
+    select.val(selected).trigger('change');
+}
+
+/** Checks the selected provider and refreshes its available models. */
 async function getStatusOpen() {
+    if (oai_settings.chat_completion_source === chat_completion_sources.CLAUDE) {
+        await loadClaudeModels();
+        updateFeatureSupportFlags();
+        return resultCheckStatus();
+    }
     const noValidateSources = [
-        chat_completion_sources.CLAUDE,
         chat_completion_sources.AI21,
         chat_completion_sources.VERTEXAI,
         chat_completion_sources.PERPLEXITY,
@@ -5151,6 +5233,7 @@ function getNanoGptMaxContext(model, isUnlocked) {
     return max_128k;
 }
 
+/** Applies the selected model and its provider-specific settings. */
 async function onModelChange() {
     biasCache = undefined;
     let value = String($(this).val() || '');
@@ -5159,9 +5242,7 @@ async function onModelChange() {
     const hasModelsLoaded = Array.isArray(model_list) && model_list.length > 0;
 
     if ($(this).is('#model_claude_select')) {
-        if (value.includes('-v')) {
-            value = value.replace('-v', '-');
-        } else if (value === '' || value === 'claude-2') {
+        if (value === '') {
             value = default_settings.claude_model;
         }
         console.log('Claude model changed to', value);
@@ -5878,7 +5959,9 @@ function toggleChatCompletionForms() {
     }
     else if (oai_settings.chat_completion_source == chat_completion_sources.DEEPSEEK) {
         oai_settings.deepseek_model = normalizeDeepSeekModel(oai_settings.deepseek_model);
+        oai_settings.deepseek_reasoning_effort = normalizeDeepSeekReasoningEffort(oai_settings.deepseek_reasoning_effort);
         $('#model_deepseek_select').val(oai_settings.deepseek_model);
+        $('#deepseek_reasoning_effort').val(oai_settings.deepseek_reasoning_effort);
         $('#model_deepseek_select').trigger('change');
     }
     else if (oai_settings.chat_completion_source == chat_completion_sources.OPENCODE) {
@@ -7062,11 +7145,15 @@ export function initOpenAI() {
     });
 
     $('#openai_reasoning_effort').on('input', function () {
-        const value = String($(this).val());
-        oai_settings.reasoning_effort = oai_settings.chat_completion_source === chat_completion_sources.DEEPSEEK
-            ? normalizeDeepSeekReasoningEffort(value)
-            : value;
+        oai_settings.reasoning_effort = String($(this).val());
         $('#openai_reasoning_effort').val(oai_settings.reasoning_effort);
+        saveSettingsDebounced();
+    });
+
+    // DeepSeek 思考强度：none/minimal/low/medium/high/xhigh/max（具体映射见后端 sendDeepSeekRequest）。
+    $('#deepseek_reasoning_effort').on('input', function () {
+        oai_settings.deepseek_reasoning_effort = normalizeDeepSeekReasoningEffort(String($(this).val()));
+        $('#deepseek_reasoning_effort').val(oai_settings.deepseek_reasoning_effort);
         saveSettingsDebounced();
     });
 

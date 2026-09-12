@@ -3236,6 +3236,14 @@ input[type=search]:focus::-webkit-search-cancel-button {
     font-weight: bolder;
 }
 
+.mes .name_text {
+    cursor: pointer;
+}
+
+.mes .name_text:hover {
+    text-decoration: underline;
+}
+
 .character_name_block {
     display: flex;
     align-items: baseline;

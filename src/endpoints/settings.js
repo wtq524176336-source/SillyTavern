@@ -7,7 +7,8 @@ import { sync as writeFileAtomicSync } from 'write-file-atomic';
 
 import { SETTINGS_FILE } from '../constants.js';
 import { getConfigValue, generateTimestamp, removeOldBackups } from '../util.js';
-import { getAllUserHandles, getUserDirectories } from '../users.js';
+import { getAllUserHandles, getUserDirectories, requireAdminMiddleware } from '../users.js';
+import { getRequestProxySettings, saveRequestProxySettings, validateRequestProxy } from '../request-proxy.js';
 import { getFileNameValidationFunction } from '../middleware/validateFileName.js';
 
 const ENABLE_EXTENSIONS = !!getConfigValue('extensions.enabled', true, 'boolean');
@@ -198,6 +199,35 @@ function getLatestBackup(handle) {
 }
 
 export const router = express.Router();
+
+/** Returns the active server-wide network proxy configuration to an administrator. */
+function readNetworkProxy(_request, response) {
+    response.send(getRequestProxySettings());
+}
+
+/** Validates, permanently saves and immediately applies administrator proxy changes. */
+function writeNetworkProxy(request, response) {
+    const settings = {
+        enabled: request.body.enabled,
+        url: request.body.url,
+        bypass: request.body.bypass,
+    };
+    try {
+        validateRequestProxy(settings);
+    } catch (error) {
+        return response.status(400).send({ error: error.message });
+    }
+    try {
+        saveRequestProxySettings(settings);
+        return response.send(getRequestProxySettings());
+    } catch (error) {
+        console.error('Failed to save network proxy settings:', error.code || error.name);
+        return response.status(500).send({ error: '保存网络代理配置失败，请检查 config.yaml 的写入权限。' });
+    }
+}
+
+router.get('/request-proxy', requireAdminMiddleware, readNetworkProxy);
+router.post('/request-proxy', requireAdminMiddleware, writeNetworkProxy);
 
 router.post('/save', function (request, response) {
     try {

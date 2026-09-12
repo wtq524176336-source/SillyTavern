@@ -1933,7 +1933,7 @@ function getMessageFromTemplate({
         ...(type ? { type } : {}),
     });
     mes.find('.avatar img').attr('src', avatarImg);
-    mes.find('.ch_name .name_text').text(characterName);
+    mes.find('.ch_name .name_text').text(characterName).attr('title', t`Click to switch role`);
     mes.find('.mes_bias').html(bias);
     mes.find('.timestamp').text(timestamp).attr('title', `${extra?.api ? extra.api + ' - ' : ''}${extra?.model ?? ''}`);
     mes.find('.mesIDDisplay').text(`#${mesId}`);
@@ -2600,6 +2600,64 @@ export function addOneMessage(mes, { type = 'normal', insertAfter = null, scroll
 
     applyCharacterTagsToMessageDivs({ mesIds: newMessageId });
     updateEditArrowClasses();
+}
+
+/**
+ * Cycles the role of a message: user → assistant → system → user.
+ * Updates the message name and avatar to match the new role and re-renders the message.
+ * @param {number} messageId Message ID
+ * @returns {Promise<string>} New role of the message
+ */
+async function cycleMessageRole(messageId) {
+    const message = chat[messageId];
+
+    if (!message) {
+        return '';
+    }
+
+    const currentRole = message.extra?.type === system_message_types.NARRATOR
+        ? 'system'
+        : message.is_user ? 'user' : 'assistant';
+    const nextRole = currentRole === 'user' ? 'assistant' : currentRole === 'assistant' ? 'system' : 'user';
+
+    message.extra = message.extra || {};
+    message.is_system = false;
+
+    if (nextRole === 'system') {
+        message.extra.type = system_message_types.NARRATOR;
+        message.is_user = false;
+        message.name = chat_metadata['narrator_name'] || 'System';
+        message.force_avatar = system_avatar;
+        delete message.original_avatar;
+    } else {
+        delete message.extra.type;
+        delete message.extra.isSmallSys;
+
+        if (nextRole === 'user') {
+            message.is_user = true;
+            message.name = name1;
+            message.force_avatar = getThumbnailUrl('persona', user_avatar);
+            message.original_avatar = user_avatar;
+        } else {
+            message.is_user = false;
+            message.name = characters[this_chid]?.name ?? name2;
+            delete message.force_avatar;
+            delete message.original_avatar;
+        }
+    }
+
+    await eventSource.emit(event_types.MESSAGE_EDITED, messageId);
+    const existingMessage = chatElement.find(`.mes[mesid="${messageId}"]`);
+
+    if (existingMessage.length) {
+        addOneMessage(message, { forceId: messageId, insertAfter: messageId, scroll: false });
+        existingMessage.remove();
+    }
+
+    await eventSource.emit(event_types.MESSAGE_UPDATED, messageId);
+    await saveChatConditional();
+
+    return nextRole;
 }
 
 /**
@@ -3751,9 +3809,11 @@ class StreamingProcessor {
         }
     }
 
+    /** Marks generation stopped before aborting the active streaming request. */
     onStopStreaming() {
-        this.abortController.abort();
+        this.isStopped = true;
         this.isFinished = true;
+        this.abortController.abort();
     }
 
     /**
@@ -5310,10 +5370,12 @@ export async function Generate(type, { automatic_trigger, force_name2, quiet_pro
                 }
             }
 
-            if (isStreamFinished) {
+            if (streamingProcessor && streamingProcessor.isFinished) {
                 await streamingProcessor.onFinishStreaming(streamingProcessor.messageId, getMessage);
                 streamingProcessor = null;
-                triggerAutoContinue(messageChunk, isImpersonate);
+                if (isStreamFinished) {
+                    triggerAutoContinue(messageChunk, isImpersonate);
+                }
                 return Object.defineProperties(new String(getMessage), {
                     'messageChunk': { value: messageChunk },
                     'fromStream': { value: true },
@@ -11746,6 +11808,16 @@ jQuery(async function () {
                 console.error('Failed to copy: ', err);
             }
         }
+    });
+
+    $(document).on('click', '.mes .name_text', async function () {
+        const messageId = Number($(this).closest('.mes').attr('mesid'));
+
+        if (!Number.isInteger(messageId) || this_edit_mes_id === messageId) {
+            return;
+        }
+
+        await cycleMessageRole(messageId);
     });
 
     //********************

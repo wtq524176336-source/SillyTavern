@@ -2050,7 +2050,7 @@
                                             </strong>
                                         </div>
                                     </div>
-                                    <div class="flex-container flexFlowColumn wide100p textAlignCenter marginTop10" data-source="openai,custom,claude,xai,makersuite,vertexai,aimlapi,openrouter,pollinations,perplexity,cometapi,electronhub,azure_openai,chutes,deepseek,nvidia">
+                                    <div class="flex-container flexFlowColumn wide100p textAlignCenter marginTop10" data-source="openai,custom,claude,xai,makersuite,vertexai,aimlapi,openrouter,pollinations,perplexity,cometapi,electronhub,azure_openai,chutes,nvidia">
                                         <div class="flex-container oneline-dropdown" title="Constrains effort on reasoning for reasoning models.&#10;Reducing reasoning effort can result in faster responses and fewer tokens used on reasoning in a response." data-i18n="[title]Constrains effort on reasoning for reasoning models.">
                                             <label for="openai_reasoning_effort">
                                                 <span data-i18n="Reasoning Effort">Reasoning Effort</span>
@@ -2978,6 +2978,8 @@
                                 <h4 data-i18n="Claude Model">Claude Model</h4>
                                 <select id="model_claude_select">
                                     <optgroup label="Versions">
+                                        <option value="claude-opus-5">claude-opus-5</option>
+                                        <option value="claude-opus-5-thinking">claude-opus-5-thinking</option>
                                         <option value="claude-opus-4-8">claude-opus-4-8</option>
                                         <option value="claude-opus-4-8-thinking">claude-opus-4-8-thinking</option>
                                         <option value="claude-opus-4-7">claude-opus-4-7</option>
@@ -3476,6 +3478,21 @@
                                     <option value="deepseek-v4-flash">deepseek-v4-flash</option>
                                     <option value="deepseek-v4-pro">deepseek-v4-pro</option>
                                 </select>
+                            </div>
+                            <div>
+                                <h4 data-i18n="DeepSeek Reasoning Effort">DeepSeek Reasoning Effort</h4>
+                                <select id="deepseek_reasoning_effort">
+                                    <option data-i18n="deepseek_reasoning_effort_none" value="none">None (disable thinking)</option>
+                                    <option data-i18n="deepseek_reasoning_effort_minimal" value="minimal">Minimal</option>
+                                    <option data-i18n="deepseek_reasoning_effort_low" value="low">Low</option>
+                                    <option data-i18n="deepseek_reasoning_effort_medium" value="medium">Medium</option>
+                                    <option data-i18n="deepseek_reasoning_effort_high" value="high" selected>High</option>
+                                    <option data-i18n="deepseek_reasoning_effort_xhigh" value="xhigh">XHigh</option>
+                                    <option data-i18n="deepseek_reasoning_effort_max" value="max">Max</option>
+                                </select>
+                                <div class="toggle-description justifyLeft marginBot5" data-i18n="DeepSeek thinking effort: none disables thinking; minimal/low map to low; medium/high/xhigh map to high; max maps to max.">
+                                    DeepSeek thinking effort: none disables thinking; minimal/low map to low; medium/high/xhigh map to high; max maps to max.
+                                </div>
                             </div>
                         </div>
                         <div id="fireworks_form" data-source="fireworks">
@@ -6119,6 +6136,29 @@
                 </div>
             </div>
         </div>
+        <div id="network-proxy-button" class="drawer">
+            <div class="drawer-toggle drawer-header">
+                <div class="drawer-icon fa-solid fa-network-wired fa-fw closedIcon" title="网络代理配置" role="button" tabindex="0" aria-label="网络代理配置"></div>
+            </div>
+            <div id="network-proxy-block" class="drawer-content closedDrawer">
+                <h3>网络代理配置</h3>
+                <p>用于酒馆服务器访问外网，不是模型服务的 API 地址。配置对整个酒馆生效，保存后无需重启。</p>
+                <label class="checkbox_label" for="network-proxy-enabled">
+                    <input id="network-proxy-enabled" type="checkbox" disabled>
+                    <span>启用网络代理（切换后立即保存）</span>
+                </label>
+                <label for="network-proxy-url">网络代理地址</label>
+                <input id="network-proxy-url" class="text_pole" type="text" placeholder="http://127.0.0.1:16023" autocomplete="off" spellcheck="false" disabled>
+                <small>支持 HTTP、HTTPS、SOCKS；例如 socks5://127.0.0.1:1080。</small>
+                <div class="marginTop10">
+                    <label for="network-proxy-bypass">直连例外（每行一个，不经过代理）</label>
+                    <textarea id="network-proxy-bypass" class="text_pole" rows="3" placeholder="localhost&#10;127.0.0.1" spellcheck="false" disabled></textarea>
+                </div>
+                <button id="network-proxy-save" type="button" class="menu_button" disabled>保存配置</button>
+                <p id="network-proxy-status" role="status" aria-live="polite">打开菜单加载配置。</p>
+                <small>关闭后保留代理地址，方便下次一键开启。修改仅影响后续请求，不会中断正在生成的回复。重启后继续使用已保存的配置。</small>
+            </div>
+        </div>
     </div>
     <!-- various fullscreen popups -->
     <div name="templatesAndPopupsWrapper"> <!--this div is just for IDE sanity for quick collapsing-->
@@ -7091,7 +7131,6 @@
                             </div>
                         </div>
                         <div class="mes_buttons">
-                            <div title="Message Actions" class="mes_button extraMesButtonsHint fa-solid fa-ellipsis" data-i18n="[title]Message Actions"></div>
                             <div class="extraMesButtons">
                                 <div title="Translate message" class="mes_button mes_translate fa-solid fa-language" data-i18n="[title]Translate message"></div>
                                 <div title="Generate Image" class="mes_button sd_message_gen fa-solid fa-paintbrush" data-i18n="[title]Generate Image"></div>
@@ -7897,6 +7936,7 @@
     <script type="module" src="lib/eventemitter.js"></script>
     <script type="module" src="scripts/i18n.js"></script>
     <script type="module" src="script.js"></script>
+    <script type="module" src="scripts/network-proxy.js"></script>
     <script>
         window.addEventListener('load', (event) => {
             const documentHeight = () => {

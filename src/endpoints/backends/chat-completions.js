@@ -151,31 +151,6 @@ function isNvidiaModelAllowed(model) {
 }
 
 /**
- * Claude Code 2.1.76 style model defaults.
- * Opus 4.6+ supports 128k output, Sonnet 4.6 supports 64k output.
- * Unknown models keep the caller-provided max_tokens.
- * @param {string} model
- * @param {number} requestedMaxTokens
- * @returns {number}
- */
-function getClaudeCodeMaxTokens(model, requestedMaxTokens) {
-    const requested = Number.isInteger(requestedMaxTokens) ? requestedMaxTokens : 4096;
-    const envOverride = Number.parseInt(process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS || '', 10);
-
-    /** @type {{ default: number, upperLimit: number }} */
-    let config = { default: requested, upperLimit: requested };
-
-    if (/claude-opus-4-[678]/.test(model)) {
-        config = { default: 32000, upperLimit: 32000 };
-    } else if (/claude-sonnet-4-6/.test(model) || /claude-haiku-4-5/.test(model)) {
-        config = { default: 32000, upperLimit: 32000 };
-    }
-
-    const target = Number.isInteger(envOverride) && envOverride > 0 ? envOverride : config.default;
-    return Math.min(target, config.upperLimit);
-}
-
-/**
  * @param {string | undefined} value
  * @returns {boolean}
  */
@@ -337,8 +312,10 @@ function setJsonObjectFormat(bodyParams, messages, jsonSchema) {
     messages.push(message);
 }
 
+const activeClaudeRequests = new Map();
+
 /**
- * Sends a request to Claude API.
+ * Sends a request to Claude API and registers explicit client cancellation.
  * @param {express.Request} request Express request
  * @param {express.Response} response Express response
  */
@@ -356,13 +333,24 @@ async function sendClaudeRequest(request, response) {
 
     try {
         const controller = new AbortController();
+        const requestKey = JSON.stringify([request.user.directories.root, request.body.request_id]);
+        /** Cancels the upstream request and closes its downstream response. */
         const abortUpstream = function () {
             clientDisconnected = true;
 
             if (!controller.signal.aborted) {
                 controller.abort();
             }
+            response.destroy();
         };
+
+        if (typeof request.body.request_id === 'string' && request.body.request_id) {
+            activeClaudeRequests.set(requestKey, abortUpstream);
+        }
+        /** Removes a finished request from the cancellation registry. */
+        const cleanupRequest = () => activeClaudeRequests.delete(requestKey);
+        response.once('close', cleanupRequest);
+        response.once('finish', cleanupRequest);
 
         request.once('aborted', abortUpstream);
         response.once('close', function () {
@@ -390,7 +378,7 @@ async function sendClaudeRequest(request, response) {
             /** @type {any} */ system: [],
             messages: convertedPrompt.messages,
             model: claudeModel,
-            max_tokens: getClaudeCodeMaxTokens(claudeModel, request.body.max_tokens),
+            max_tokens: request.body.max_tokens,
             metadata: getClaudeCodeMetadata(request),
             stop_sequences: stopSequences,
             temperature: request.body.temperature,
@@ -533,6 +521,9 @@ async function sendClaudeRequest(request, response) {
         });
 
         if (request.body.stream) {
+            /** Closes the browser response when the upstream stream aborts or fails. */
+            const closeFailedStream = () => response.destroy();
+            generateResponse.body.once('error', closeFailedStream);
             // Pipe remote SSE stream to Express response
             forwardFetchResponse(generateResponse, response);
         } else {
@@ -1351,6 +1342,12 @@ async function sendDeepSeekRequest(request, response) {
             addReasoningContentToToolCalls(processedMessages);
         }
 
+        // 思考强度映射（Responses API 的表面取值）：none 关闭思考；minimal/low→low；medium/high/xhigh→high；max→max。
+        const requestedEffort = typeof request.body.reasoning_effort === 'string' ? request.body.reasoning_effort : 'high';
+        const thinkingEnabled = Boolean(request.body.include_reasoning) && requestedEffort !== 'none';
+        const deepseekReasoningEffortMap = { minimal: 'low', low: 'low', medium: 'high', high: 'high', xhigh: 'high', max: 'max' };
+        const reasoningEffort = deepseekReasoningEffortMap[requestedEffort] ?? 'high';
+
         const requestBody = {
             'messages': processedMessages,
             'model': request.body.model,
@@ -1363,9 +1360,9 @@ async function sendDeepSeekRequest(request, response) {
             'stop': request.body.stop,
             'seed': request.body.seed,
             'thinking': {
-                type: request.body.include_reasoning ? 'enabled' : 'disabled',
+                type: thinkingEnabled ? 'enabled' : 'disabled',
             },
-            'reasoning_effort': request.body.reasoning_effort || 'high',
+            ...(thinkingEnabled ? { 'reasoning_effort': reasoningEffort } : {}),
             'stream_options': request.body.stream ? { include_usage: true } : undefined,
             ...bodyParams,
         };
@@ -1940,6 +1937,66 @@ async function sendAzureOpenAIRequest(request, response) {
 }
 
 export const router = express.Router();
+
+/**
+ * Cancels only the authenticated user's matching Claude request.
+ * @param {express.Request} request Express request
+ * @param {express.Response} response Express response
+ */
+function cancelClaudeRequest(request, response) {
+    if (typeof request.body.request_id !== 'string' || !request.body.request_id) {
+        return response.sendStatus(400);
+    }
+    const requestKey = JSON.stringify([request.user.directories.root, request.body.request_id]);
+    const cancel = activeClaudeRequests.get(requestKey);
+    if (cancel) {
+        activeClaudeRequests.delete(requestKey);
+        cancel();
+    }
+    response.send({ cancelled: Boolean(cancel) });
+}
+
+router.post('/claude/cancel', cancelClaudeRequest);
+
+/**
+ * Loads Claude models using the same endpoint and credentials as generation.
+ * @param {express.Request} request Express request
+ * @param {express.Response} response Express response
+ */
+async function getClaudeModels(request, response) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    /** Cancels model discovery when the browser disconnects. */
+    const cancel = () => controller.abort();
+    response.once('close', cancel);
+    try {
+        const apiUrl = (request.body.reverse_proxy || API_CLAUDE).replace(/\/+$/, '');
+        const oauthToken = process.env.ANTHROPIC_AUTH_TOKEN;
+        const result = await fetch(`${apiUrl}/models`, {
+            signal: controller.signal,
+            headers: {
+                'anthropic-version': '2023-06-01',
+                ...(oauthToken
+                    ? { Authorization: `Bearer ${oauthToken}` }
+                    : { 'x-api-key': readSecret(request.user.directories, SECRET_KEYS.CLAUDE) }),
+            },
+        });
+        if (!result.ok) {
+            return response.status(502).send({ error: true });
+        }
+        const models = await result.json();
+        return response.send(models);
+    } catch {
+        if (!response.destroyed) {
+            return response.status(502).send({ error: true });
+        }
+    } finally {
+        clearTimeout(timeout);
+        response.off('close', cancel);
+    }
+}
+
+router.post('/claude/models', getClaudeModels);
 
 router.post('/status', async function (request, statusResponse) {
     try {

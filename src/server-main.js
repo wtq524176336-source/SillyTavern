@@ -303,7 +303,7 @@ async function preSetupTasks() {
     });
 
     // Add request proxy.
-    initRequestProxy({ enabled: cliArgs.requestProxyEnabled, url: cliArgs.requestProxyUrl, bypass: cliArgs.requestProxyBypass });
+    initRequestProxy({ enabled: cliArgs.requestProxyEnabled, url: cliArgs.requestProxyUrl, bypass: cliArgs.requestProxyBypass }, cliArgs.configPath);
 
     // Wait for frontend libs to compile
     await webpackMiddleware.runWebpackCompiler();
