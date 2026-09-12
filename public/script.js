@@ -2603,8 +2603,8 @@ export function addOneMessage(mes, { type = 'normal', insertAfter = null, scroll
 }
 
 /**
- * Cycles the role of a message: user → assistant → system → user.
- * Updates the message name and avatar to match the new role and re-renders the message.
+ * Cycles only the role information of a message: user → assistant → system → user.
+ * Keeps the message content and other message data unchanged.
  * @param {number} messageId Message ID
  * @returns {Promise<string>} New role of the message
  */
@@ -2627,34 +2627,20 @@ async function cycleMessageRole(messageId) {
         message.extra.type = system_message_types.NARRATOR;
         message.is_user = false;
         message.name = chat_metadata['narrator_name'] || 'System';
-        message.force_avatar = system_avatar;
-        delete message.original_avatar;
     } else {
         delete message.extra.type;
-        delete message.extra.isSmallSys;
-
-        if (nextRole === 'user') {
-            message.is_user = true;
-            message.name = name1;
-            message.force_avatar = getThumbnailUrl('persona', user_avatar);
-            message.original_avatar = user_avatar;
-        } else {
-            message.is_user = false;
-            message.name = characters[this_chid]?.name ?? name2;
-            delete message.force_avatar;
-            delete message.original_avatar;
-        }
+        message.is_user = nextRole === 'user';
+        message.name = message.is_user ? name1 : (characters[this_chid]?.name ?? name2);
     }
 
-    await eventSource.emit(event_types.MESSAGE_EDITED, messageId);
     const existingMessage = chatElement.find(`.mes[mesid="${messageId}"]`);
-
-    if (existingMessage.length) {
-        addOneMessage(message, { forceId: messageId, insertAfter: messageId, scroll: false });
-        existingMessage.remove();
-    }
-
-    await eventSource.emit(event_types.MESSAGE_UPDATED, messageId);
+    existingMessage.attr({
+        ch_name: message.name,
+        is_user: message.is_user,
+        is_system: message.is_system,
+        type: message.extra?.type ?? '',
+    });
+    existingMessage.find('.ch_name .name_text').text(message.name);
     await saveChatConditional();
 
     return nextRole;
