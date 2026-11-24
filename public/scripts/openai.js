@@ -917,7 +917,11 @@ async function populateChatHistory(messages, prompts, chatCompletion, type = nul
     chatCompletion.add(new MessageCollection('chatHistory'), prompts.index('chatHistory'));
 
     // Reserve budget for new chat message
-    const newChat = selected_group ? oai_settings.new_group_chat_prompt : oai_settings.new_chat_prompt;
+    let newChat = selected_group ? oai_settings.new_group_chat_prompt : oai_settings.new_chat_prompt;
+    // Do not send the default placeholder because some providers reject it as a system prompt.
+    if (!selected_group && newChat === default_new_chat_prompt) {
+        newChat = '';
+    }
     const newChatMessage = await Message.createAsync('system', substituteParams(newChat), 'newMainChat');
     chatCompletion.reserveBudget(newChatMessage);
 

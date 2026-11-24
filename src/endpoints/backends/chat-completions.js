@@ -1,4 +1,5 @@
 import process from 'node:process';
+import { StringDecoder } from 'node:string_decoder';
 import util from 'node:util';
 import express from 'express';
 import fetch from 'node-fetch';
@@ -315,6 +316,104 @@ function setJsonObjectFormat(bodyParams, messages, jsonSchema) {
 const activeClaudeRequests = new Map();
 
 /**
+ * Logs Claude SSE diagnostics without changing the forwarded stream or logging prompt/reply text.
+ * @param {import('node-fetch').Response} upstream Upstream Claude response
+ * @param {string} requestId Client request identifier
+ */
+function logClaudeStream(upstream, requestId) {
+    const decoder = new StringDecoder('utf8');
+    const startedAt = Date.now();
+    let pending = '';
+    let eventData = [];
+    let ended = false;
+    const summary = {
+        requestId,
+        status: upstream.status,
+        contentType: upstream.headers.get('content-type'),
+        bytes: 0,
+        events: {},
+        textCharacters: 0,
+        thinkingCharacters: 0,
+        stopReason: null,
+        messageStop: false,
+        parseErrors: 0,
+        errorEvents: 0,
+    };
+    console.info('Claude stream started:', { requestId, status: summary.status, contentType: summary.contentType });
+
+    /** Parses one SSE event and records only diagnostic fields. */
+    function recordEvent() {
+        if (!eventData.length) return;
+        const data = eventData.join('\n');
+        eventData = [];
+        if (data === '[DONE]') return;
+        let event;
+        try {
+            event = JSON.parse(data);
+        } catch {
+            summary.parseErrors++;
+            return;
+        }
+        const type = event.type || 'unknown';
+        summary.events[type] = (summary.events[type] || 0) + 1;
+        if (event.delta?.type === 'text_delta') summary.textCharacters += event.delta.text.length;
+        if (event.delta?.type === 'thinking_delta') summary.thinkingCharacters += event.delta.thinking.length;
+        if (event.type === 'content_block_start' && event.content_block?.type === 'text') {
+            summary.textCharacters += event.content_block.text.length;
+        }
+        if (event.delta?.stop_reason) summary.stopReason = event.delta.stop_reason;
+        if (event.type === 'message_stop') summary.messageStop = true;
+        if (event.type === 'error') {
+            summary.errorEvents++;
+            // Do not print the raw error payload: providers may echo request content in it.
+            console.warn('Claude stream error event:', { requestId, type: event.error?.type, code: event.error?.code });
+        }
+    }
+
+    /** Handles complete SSE lines while retaining data split across network chunks. */
+    function readLines() {
+        let newline;
+        while ((newline = pending.indexOf('\n')) !== -1) {
+            const line = pending.slice(0, newline).replace(/\r$/, '');
+            pending = pending.slice(newline + 1);
+            if (line === '') recordEvent();
+            else if (line.startsWith('data:')) eventData.push(line.slice(5).replace(/^ /, ''));
+        }
+    }
+
+    /** Observes upstream bytes without consuming or transforming the forwarded data. */
+    function onData(chunk) {
+        summary.bytes += Buffer.byteLength(chunk);
+        pending += decoder.write(chunk);
+        readLines();
+    }
+
+    /** Reports normal upstream completion, including whether any reply text arrived. */
+    function onEnd() {
+        ended = true;
+        pending += decoder.end() + '\n';
+        readLines();
+        recordEvent();
+        console.info('Claude stream finished:', { ...summary, durationMs: Date.now() - startedAt });
+    }
+
+    /** Reports transport errors separately from API error events. */
+    function onError(error) {
+        console.warn('Claude stream transport error:', { requestId, name: error.name, code: error.code });
+    }
+
+    /** Reports streams closed before their normal end event. */
+    function onClose() {
+        if (!ended) console.warn('Claude stream closed before end:', { ...summary, durationMs: Date.now() - startedAt });
+    }
+
+    upstream.body.on('data', onData);
+    upstream.body.once('end', onEnd);
+    upstream.body.once('error', onError);
+    upstream.body.once('close', onClose);
+}
+
+/**
  * Sends a request to Claude API and registers explicit client cancellation.
  * @param {express.Request} request Express request
  * @param {express.Response} response Express response
@@ -478,7 +577,8 @@ async function sendClaudeRequest(request, response) {
         delete requestBody.top_k;
 
         if (fixThinkingPrefill && convertedPrompt.messages.length && convertedPrompt.messages[convertedPrompt.messages.length - 1].role === 'assistant') {
-            convertedPrompt.messages[convertedPrompt.messages.length - 1].role = 'user';
+            // Thinking mode does not support assistant prefills, so preserve the message role and end with a neutral user turn.
+            convertedPrompt.messages.push({ role: 'user', content: [{ type: 'text', text: '\u200b' }] });
         }
 
         if (requestBody.output_config?.effort) {
@@ -521,6 +621,7 @@ async function sendClaudeRequest(request, response) {
         });
 
         if (request.body.stream) {
+            logClaudeStream(generateResponse, request.body.request_id);
             /** Closes the browser response when the upstream stream aborts or fails. */
             const closeFailedStream = () => response.destroy();
             generateResponse.body.once('error', closeFailedStream);

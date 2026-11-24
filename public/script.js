@@ -2514,10 +2514,10 @@ export function addOneMessage(mes, { type = 'normal', insertAfter = null, scroll
     const renderedMessage = getMessageFromTemplate(params);
 
     if (type !== 'swipe') {
-        if (!insertAfter && !insertBefore) {
+        if (insertAfter === null && insertBefore === null) {
             chatElement.append(renderedMessage);
         }
-        else if (insertAfter) {
+        else if (insertAfter !== null) {
             const target = chatElement.find(`.mes[mesid="${insertAfter}"]`);
             $(renderedMessage).insertAfter(target);
         } else {
@@ -2594,7 +2594,7 @@ export function addOneMessage(mes, { type = 'normal', insertAfter = null, scroll
     }
 
     // Don't scroll if not inserting last
-    if (!insertAfter && !insertBefore && scroll) {
+    if (insertAfter === null && insertBefore === null && scroll) {
         scrollChatToBottom({ waitForFrame: true });
     }
 
@@ -2641,6 +2641,15 @@ async function cycleMessageRole(messageId) {
         type: message.extra?.type ?? '',
     });
     existingMessage.find('.ch_name .name_text').text(message.name);
+
+    const nextMessage = chatElement.find(`.mes[mesid="${messageId + 1}"]`);
+    const previousMessage = chatElement.find(`.mes[mesid="${messageId - 1}"]`);
+    if (nextMessage.length) {
+        existingMessage.insertBefore(nextMessage);
+    } else if (previousMessage.length) {
+        existingMessage.insertAfter(previousMessage);
+    }
+
     await saveChatConditional();
 
     return nextRole;
