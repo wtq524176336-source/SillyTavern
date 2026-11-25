@@ -43,7 +43,7 @@
     },
     "currentVersion": "1.15.0",
     "username": "User",
-    "active_character": "default_Assistant.png",
+    "active_character": null,
     "active_group": null,
     "user_avatar": "user-default.png",
     "amount_gen": 350,
@@ -1756,7 +1756,7 @@
         "azure_deployment_name": "",
         "azure_api_version": "2024-02-15-preview",
         "azure_openai_model": "",
-        "custom_model": "[Build]gemini-4-argon-low",
+        "custom_model": "[按次]gemini-4-argon-low",
         "custom_url": "https://api.dzzi.ai/v1",
         "custom_endpoint_presets": [
             {
