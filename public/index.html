@@ -2782,6 +2782,7 @@
                             <option value="opencode">OpenCode Go</option>
                             <option value="nvidia">NVIDIA</option>
                             <option value="claude">Claude</option>
+                            <option value="makersuite">Google AI Studio</option>
                             <option value="deepseek">DeepSeek</option>
                             <option value="moonshot">Moonshot AI</option>
                             <option value="openrouter">OpenRouter</option>
@@ -2821,7 +2822,7 @@
                                         <span data-i18n="completions note prefix"></span><code>/chat/completions</code> <b data-i18n="suffix will be added automatically.">suffix will be added automatically.</b>
                                     </small>
                                 </div>
-                                <div id="openai_proxy_password_block" data-source="claude" data-source-mode="except">
+                                <div id="openai_proxy_password_block" data-source="claude,makersuite" data-source-mode="except">
                                     <div class="range-block-title justifyLeft" data-i18n="Proxy Password">
                                         Proxy Password
                                     </div>
@@ -2976,22 +2977,7 @@
                             </div>
                             <div>
                                 <h4 data-i18n="Claude Model">Claude Model</h4>
-                                <select id="model_claude_select">
-                                    <optgroup label="Versions">
-                                        <option value="claude-opus-5">claude-opus-5</option>
-                                        <option value="claude-opus-5-thinking">claude-opus-5-thinking</option>
-                                        <option value="claude-opus-4-8">claude-opus-4-8</option>
-                                        <option value="claude-opus-4-8-thinking">claude-opus-4-8-thinking</option>
-                                        <option value="claude-opus-4-7">claude-opus-4-7</option>
-                                        <option value="claude-opus-4-7-thinking">claude-opus-4-7-thinking</option>
-                                        <option value="claude-opus-4-6">claude-opus-4-6</option>
-                                        <option value="claude-opus-4-6-thinking">claude-opus-4-6-thinking</option>
-                                        <option value="claude-sonnet-4-6">claude-sonnet-4-6</option>
-                                        <option value="claude-opus-4-5">claude-opus-4-5</option>
-                                        <option value="claude-opus-4-5-20251101">claude-opus-4-5-20251101</option>
-                                        <option value="claude-opus-4-5-20251101-thinking">claude-opus-4-5-20251101-thinking</option>
-                                    </optgroup>
-                                </select>
+                                <select id="model_claude_select"></select>
                             </div>
                         </form>
                         <form id="openrouter_form" data-source="openrouter" action="javascript:void(null);" method="post" enctype="multipart/form-data">
@@ -3108,59 +3094,7 @@
                             </div>
                             <div>
                                 <h4 data-i18n="Google Model">Google Model</h4>
-                                <select id="model_google_select">
-                                    <optgroup label="Gemini 3.0">
-                                        <option value="gemini-3-pro-preview">gemini-3-pro-preview</option>
-                                        <option value="gemini-3-pro-image-preview">gemini-3-pro-image-preview</option>
-                                        <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
-                                    </optgroup>
-                                    <optgroup label="Gemini 2.5">
-                                        <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                                        <option value="gemini-2.5-pro-preview-06-05">gemini-2.5-pro-preview-06-05</option>
-                                        <option value="gemini-2.5-pro-preview-05-06">gemini-2.5-pro-preview-05-06</option>
-                                        <option value="gemini-2.5-pro-preview-03-25">gemini-2.5-pro-preview-03-25</option>
-                                        <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                                        <option value="gemini-2.5-flash-preview-09-2025">gemini-2.5-flash-preview-09-2025</option>
-                                        <option value="gemini-2.5-flash-preview-05-20">gemini-2.5-flash-preview-05-20</option>
-                                        <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
-                                        <option value="gemini-2.5-flash-lite-preview-09-2025">gemini-2.5-flash-lite-preview-09-2025</option>
-                                        <option value="gemini-2.5-flash-lite-preview-06-17">gemini-2.5-flash-lite-preview-06-17</option>
-                                        <option value="gemini-2.5-flash-image">gemini-2.5-flash-image</option>
-                                        <option value="gemini-2.5-flash-image-preview">gemini-2.5-flash-image-preview</option>
-                                    </optgroup>
-                                    <optgroup label="Gemini 2.0">
-                                        <option value="gemini-2.0-pro-exp-02-05">gemini-2.0-pro-exp-02-05 → 2.5-exp-03-25</option>
-                                        <option value="gemini-2.0-pro-exp">gemini-2.0-pro-exp → 2.5-exp-03-25</option>
-                                        <option value="gemini-exp-1206">gemini-exp-1206 → 2.5-exp-03-25</option>
-                                        <option value="gemini-2.0-flash-001">gemini-2.0-flash-001</option>
-                                        <option value="gemini-2.0-flash-exp-image-generation">gemini-2.0-flash-exp-image-generation</option>
-                                        <option value="gemini-2.0-flash-preview-image-generation">gemini-2.0-flash-preview-image-generation</option>
-                                        <option value="gemini-2.0-flash-exp">gemini-2.0-flash-exp</option>
-                                        <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-                                        <option value="gemini-2.0-flash-thinking-exp-01-21">gemini-2.0-flash-thinking-exp-01-21 → 2.5-flash-preview-05-20</option>
-                                        <option value="gemini-2.0-flash-thinking-exp-1219">gemini-2.0-flash-thinking-exp-1219 → 2.5-flash-preview-05-20</option>
-                                        <option value="gemini-2.0-flash-thinking-exp">gemini-2.0-flash-thinking-exp → 2.5-flash-preview-05-20</option>
-                                        <option value="gemini-2.0-flash-lite-001">gemini-2.0-flash-lite-001</option>
-                                        <option value="gemini-2.0-flash-lite-preview-02-05">gemini-2.0-flash-lite-preview-02-05</option>
-                                        <option value="gemini-2.0-flash-lite-preview">gemini-2.0-flash-lite-preview</option>
-                                        <option value="gemini-2.0-flash-lite">gemini-2.0-flash-lite</option>
-                                    </optgroup>
-                                    <optgroup label="Gemma">
-                                        <option value="gemma-3n-e4b-it">gemma-3n-e4b-it</option>
-                                        <option value="gemma-3n-e2b-it">gemma-3n-e2b-it</option>
-                                        <option value="gemma-3-27b-it">gemma-3-27b-it</option>
-                                        <option value="gemma-3-12b-it">gemma-3-12b-it</option>
-                                        <option value="gemma-3-4b-it">gemma-3-4b-it</option>
-                                        <option value="gemma-3-1b-it">gemma-3-1b-it</option>
-                                    </optgroup>
-                                    <optgroup label="LearnLM">
-                                        <option value="learnlm-2.0-flash-experimental">learnlm-2.0-flash-experimental</option>
-                                    </optgroup>
-                                    <optgroup label="Robotics-ER">
-                                        <option value="gemini-robotics-er-1.5-preview">gemini-robotics-er-1.5-preview</option>
-                                    </optgroup>
-                                    <optgroup id="google_other_models" label="Other"></optgroup>
-                                </select>
+                                <select id="model_google_select"></select>
                             </div>
                         </form>
                         <div id="vertexai_form" data-source="vertexai">

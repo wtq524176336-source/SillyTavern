@@ -966,6 +966,24 @@ class PromptManager {
     }
 
     /**
+     * Copy a preset prompt and its enabled state directly below the original.
+     * @param {MouseEvent} event - The duplicate button click.
+     */
+    duplicatePrompt(event) {
+        const sourceId = event.currentTarget.closest(`.${this.configuration.prefix}prompt_manager_prompt`).dataset.pmIdentifier;
+        const copy = structuredClone(this.getPromptById(sourceId));
+        copy.identifier = this.getUuidv4();
+
+        const promptOrder = this.getPromptOrderForCharacter(this.activeCharacter);
+        const sourceIndex = promptOrder.findIndex(entry => entry.identifier === sourceId);
+        this.serviceSettings.prompts.push(copy);
+        promptOrder.splice(sourceIndex + 1, 0, { ...promptOrder[sourceIndex], identifier: copy.identifier });
+
+        this.render();
+        this.saveServiceSettings();
+    }
+
+    /**
      * Remove a prompt from the current character's prompt list.
      * @param {Prompt} prompt - The prompt to be removed.
      * @param {object} character - The character whose prompt list will be updated.
@@ -1651,7 +1669,7 @@ class PromptManager {
     }
 
     /**
-     * Empties, then re-assembles the prompt list
+     * Render the ordered prompt rows and bind their action buttons.
      */
     async renderPromptManagerListItems() {
         if (!this.serviceSettings.prompts) return;
@@ -1693,8 +1711,9 @@ class PromptManager {
 
             const calculatedTokens = tokens ? tokens : '-';
 
+            const isDeletable = this.isPromptDeletionAllowed(prompt);
             let detachSpanHtml = '';
-            if (this.isPromptDeletionAllowed(prompt)) {
+            if (isDeletable) {
                 detachSpanHtml = `
                     <span title="Remove" class="prompt-manager-detach-action caution fa-solid fa-chain-broken fa-xs"></span>
                 `;
@@ -1710,6 +1729,10 @@ class PromptManager {
             } else {
                 editSpanHtml = '<span class="fa-solid"></span>';
             }
+
+            const duplicateButtonHtml = isDeletable && !prompt.marker
+                ? '<button type="button" title="Duplicate" data-i18n="[title]Duplicate" class="prompt-manager-duplicate-action fa-solid fa-copy fa-xs"></button>'
+                : '<span class="fa-solid"></span>';
 
             let toggleSpanHtml = '';
             if (this.isPromptToggleAllowed(prompt)) {
@@ -1756,6 +1779,7 @@ class PromptManager {
                             <span class="prompt_manager_prompt_controls">
                                 ${detachSpanHtml}
                                 ${editSpanHtml}
+                                ${duplicateButtonHtml}
                                 ${toggleSpanHtml}
                             </span>
                     </span>
@@ -1778,6 +1802,11 @@ class PromptManager {
 
         Array.from(promptManagerList.getElementsByClassName('prompt-manager-edit-action')).forEach(el => {
             el.addEventListener('click', this.handleEdit);
+        });
+
+        const duplicatePrompt = this.duplicatePrompt.bind(this);
+        Array.from(promptManagerList.getElementsByClassName('prompt-manager-duplicate-action')).forEach(el => {
+            el.addEventListener('click', duplicatePrompt);
         });
 
         Array.from(promptManagerList.querySelectorAll('.prompt-manager-toggle-action')).forEach(el => {

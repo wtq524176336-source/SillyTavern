@@ -19,7 +19,7 @@
 
 #completion_prompt_manager #completion_prompt_manager_list li {
     display: grid;
-    grid-template-columns: 4fr 80px 45px;
+    grid-template-columns: 4fr 100px 45px;
     margin-bottom: 0.5em;
     width: 100%
 }
@@ -68,22 +68,29 @@
     font-size: calc(var(--mainFontSize)*1.2);
 }
 
-#completion_prompt_manager #completion_prompt_manager_list li.completion_prompt_manager_prompt .prompt_manager_prompt_controls span {
+#completion_prompt_manager #completion_prompt_manager_list li.completion_prompt_manager_prompt .prompt_manager_prompt_controls :is(span, button) {
     display: flex;
     height: 18px;
     width: 18px;
-}
-
-#completion_prompt_manager #completion_prompt_manager_list li.completion_prompt_manager_prompt span span span {
     flex-direction: column;
     justify-content: center;
     margin-left: 0.25em;
     cursor: pointer;
     transition: var(--animation-duration-2x) ease-in-out;
-    height: 20px;
-    width: 20px;
     filter: drop-shadow(0px 0px 2px black);
     opacity: 0.4;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list .prompt-manager-duplicate-action {
+    align-items: center;
+    background: none;
+    border: none;
+    padding: 0;
+    color: inherit;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list .prompt_manager_prompt_controls .prompt-manager-duplicate-action:is(:hover, :focus-visible) {
+    opacity: 1;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list li.completion_prompt_manager_prompt span span:hover {

@@ -1935,6 +1935,10 @@ function calculateChutesCost() {
     $('#chutes_max_prompt_cost').text(cost);
 }
 
+/**
+ * Updates the active provider's model dropdown using only the models returned by the API.
+ * @param {Array<{id: string}>} data Available models returned by the backend
+ */
 function saveModelList(data) {
     model_list = data.map((model) => ({ ...model }));
     model_list.sort((a, b) => a?.id && b?.id && a.id.localeCompare(b.id));
@@ -2143,37 +2147,18 @@ function saveModelList(data) {
     }
 
     if (oai_settings.chat_completion_source === chat_completion_sources.MAKERSUITE) {
-        // Clear only the "Other" optgroup for dynamic models
-        $('#google_other_models').empty();
-
-        // Get static model options that are already in the HTML
-        const staticModels = [];
-        $('#model_google_select option').each(function () {
-            staticModels.push($(this).val());
-        });
-
-        // Add dynamic models to the "Other" group
+        $('#model_google_select').empty();
         model_list.forEach((model) => {
-            // Only add if not already in static list
-            if (!staticModels.includes(model.id)) {
-                $('#google_other_models').append(
-                    $('<option>', {
-                        value: model.id,
-                        text: model.id,
-                    }));
-            }
-        });
-
-        // Merge static models into model_list
-        staticModels.forEach(modelId => {
-            if (!model_list.some(model => model.id === modelId)) {
-                model_list.push({ id: modelId });
-            }
+            $('#model_google_select').append(
+                $('<option>', {
+                    value: model.id,
+                    text: model.id,
+                }));
         });
 
         const selectedModel = model_list.find(model => model.id === oai_settings.google_model);
-        if (model_list.length > 0 && (!selectedModel || !oai_settings.google_model)) {
-            oai_settings.google_model = model_list[0].id;
+        if (!selectedModel) {
+            oai_settings.google_model = model_list[0]?.id || '';
         }
 
         $('#model_google_select').val(oai_settings.google_model).trigger('change');
@@ -4286,15 +4271,13 @@ function setContinuePostfixControls() {
     $('#continue_postfix_display').text(checkedItemText);
 }
 
-let claudeFallbackModels;
-
-/** Loads Claude models, falling back to the original options only on failure. */
+/** Loads Claude models directly from the endpoint without any fallback list. */
 async function loadClaudeModels() {
     const select = $('#model_claude_select');
-    claudeFallbackModels ??= Array.from(select[0].options, option => ({ id: option.value, display_name: option.text }));
     cancelStatusCheck('Refreshing Claude models');
     const sourceSignal = abortStatusCheck.signal;
-    let models;
+    let models = [];
+    let connected = false;
     try {
         const response = await fetch('/api/backends/chat-completions/claude/models', {
             method: 'POST',
@@ -4304,24 +4287,25 @@ async function loadClaudeModels() {
         });
         if (!response.ok) throw new Error(response.statusText);
         const result = await response.json();
-        if (!Array.isArray(result.data) || !result.data.length || result.data.some(model => typeof model.id !== 'string' || !model.id)) {
+        if (!Array.isArray(result.data) || result.data.some(model => typeof model.id !== 'string' || !model.id)) {
             throw new Error('Invalid Claude model list');
         }
         models = result.data;
+        connected = true;
     } catch (error) {
         if (sourceSignal.aborted) return;
         console.debug('Claude model discovery failed:', error);
-        models = claudeFallbackModels;
     }
     if (sourceSignal.aborted || oai_settings.chat_completion_source !== chat_completion_sources.CLAUDE) return;
-    setOnlineStatus(models === claudeFallbackModels ? t`Key saved; press "Test Message" to verify.` : t`Valid`);
+    setOnlineStatus(connected ? t`Valid` : 'no_connection');
     model_list = models;
     select.empty();
     for (const model of models) {
         select.append(new Option(model.display_name || model.id, model.id));
     }
     const selected = models.some(model => model.id === oai_settings.claude_model)
-        ? oai_settings.claude_model : models[0].id;
+        ? oai_settings.claude_model : (models[0]?.id || '');
+    oai_settings.claude_model = selected;
     select.val(selected).trigger('change');
 }
 
@@ -4376,6 +4360,10 @@ async function getStatusOpen() {
         await validateReverseProxy();
     }
 
+    if (oai_settings.chat_completion_source === chat_completion_sources.MAKERSUITE) {
+        $('#model_google_select').empty();
+    }
+
     if (oai_settings.chat_completion_source === chat_completion_sources.CUSTOM) {
         $('.model_custom_select').empty();
         data.custom_url = oai_settings.custom_url;
@@ -4419,6 +4407,11 @@ async function getStatusOpen() {
         }
     } catch (error) {
         console.error(error);
+
+        if (oai_settings.chat_completion_source === chat_completion_sources.MAKERSUITE) {
+            model_list = [];
+            oai_settings.google_model = '';
+        }
 
         if (!canBypass) {
             setOnlineStatus('no_connection');
@@ -5246,9 +5239,6 @@ async function onModelChange() {
     const hasModelsLoaded = Array.isArray(model_list) && model_list.length > 0;
 
     if ($(this).is('#model_claude_select')) {
-        if (value === '') {
-            value = default_settings.claude_model;
-        }
         console.log('Claude model changed to', value);
         oai_settings.claude_model = value;
         $('#model_claude_select').val(oai_settings.claude_model);
@@ -5282,7 +5272,7 @@ async function onModelChange() {
 
     if ($(this).is('#model_google_select')) {
         if (!value) {
-            console.debug('Null Google model selected. Ignoring.');
+            oai_settings.google_model = '';
             return;
         }
 

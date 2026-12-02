@@ -657,6 +657,18 @@ async function sendClaudeRequest(request, response) {
 }
 
 /**
+ * Builds the versioned base URL for Google AI Studio requests without duplicating `/v1` or `/v1beta`.
+ * @param {string} apiUrl Base API or reverse proxy URL
+ * @param {string} apiVersion Default Gemini API version from config
+ * @returns {string} Versioned base URL without trailing slash
+ */
+function getMakerSuiteVersionedBaseUrl(apiUrl, apiVersion) {
+    const trimmed = trimTrailingSlash(apiUrl);
+    // 代理地址已带版本段（/v1 或 /v1beta）时直接使用，避免拼成 /v1/v1beta。
+    return /\/v1(?:beta)?$/i.test(trimmed) ? trimmed : `${trimmed}/${apiVersion}`;
+}
+
+/**
  * Sends a request to Google AI API.
  * @param {express.Request} request Express request
  * @param {express.Response} response Express response
@@ -684,7 +696,8 @@ async function sendMakerSuiteRequest(request, response) {
         }
     } else {
         apiUrl = new URL(request.body.reverse_proxy || API_MAKERSUITE);
-        apiKey = request.body.reverse_proxy ? request.body.proxy_password : readSecret(request.user.directories, SECRET_KEYS.MAKERSUITE);
+        // Google AI Studio 统一读取自身 API Key，不再使用代理密码。
+        apiKey = readSecret(request.user.directories, SECRET_KEYS.MAKERSUITE);
 
         if (!request.body.reverse_proxy && !apiKey) {
             console.warn(`${apiName} API key is missing.`);
@@ -927,7 +940,8 @@ async function sendMakerSuiteRequest(request, response) {
                 headers['Authorization'] = authHeader;
             }
         } else {
-            url = `${apiUrl.toString().replace(/\/$/, '')}/${apiVersion}/models/${model}:${responseType}?key=${apiKey}${stream ? '&alt=sse' : ''}`;
+            const versionedBaseUrl = getMakerSuiteVersionedBaseUrl(apiUrl.toString(), apiVersion);
+            url = `${versionedBaseUrl}/models/${model}:${responseType}?key=${apiKey}${stream ? '&alt=sse' : ''}`;
         }
 
         const generateResponse = await fetch(url, {
@@ -2099,6 +2113,11 @@ async function getClaudeModels(request, response) {
 
 router.post('/claude/models', getClaudeModels);
 
+/**
+ * Checks provider connectivity and returns its available model list.
+ * @param {express.Request} request Express request
+ * @param {express.Response} statusResponse Express response
+ */
 router.post('/status', async function (request, statusResponse) {
     try {
         if (!request.body) return statusResponse.sendStatus(400);
@@ -2185,12 +2204,13 @@ router.post('/status', async function (request, statusResponse) {
             apiKey = readSecret(request.user.directories, SECRET_KEYS.FIREWORKS);
             headers = {};
         } else if (request.body.chat_completion_source === CHAT_COMPLETION_SOURCES.MAKERSUITE) {
-            apiKey = request.body.reverse_proxy ? request.body.proxy_password : readSecret(request.user.directories, SECRET_KEYS.MAKERSUITE);
-            apiUrl = trimTrailingSlash(request.body.reverse_proxy || API_MAKERSUITE);
+            // Google AI Studio 统一读取自身 API Key，与生成请求保持一致。
+            apiKey = readSecret(request.user.directories, SECRET_KEYS.MAKERSUITE);
             const apiVersion = getConfigValue('gemini.apiVersion', 'v1beta');
+            const versionedBaseUrl = getMakerSuiteVersionedBaseUrl(request.body.reverse_proxy || API_MAKERSUITE, apiVersion);
             const modelsUrl = !apiKey && request.body.reverse_proxy
-                ? `${apiUrl}/${apiVersion}/models`
-                : `${apiUrl}/${apiVersion}/models?key=${apiKey}`;
+                ? `${versionedBaseUrl}/models`
+                : `${versionedBaseUrl}/models?key=${apiKey}`;
 
             if (!apiKey && !request.body.reverse_proxy) {
                 console.warn('Google AI Studio API key is missing.');
@@ -2214,11 +2234,11 @@ router.post('/status', async function (request, statusResponse) {
                     return statusResponse.send({ data: models });
                 } else {
                     console.warn('Google AI Studio models endpoint failed:', response.status, response.statusText);
-                    return statusResponse.send({ error: true, bypass: true, data: { data: [] } });
+                    return statusResponse.status(502).send({ error: true });
                 }
             } catch (error) {
                 console.error('Error fetching Google AI Studio models:', error);
-                return statusResponse.send({ error: true, bypass: true, data: { data: [] } });
+                return statusResponse.status(502).send({ error: true });
             }
         } else if (request.body.chat_completion_source === CHAT_COMPLETION_SOURCES.AZURE_OPENAI) {
             const { azure_base_url, azure_deployment_name, azure_api_version } = request.body;
@@ -2779,11 +2799,9 @@ router.post('/generate', async function (request, response) {
             return response.status(400).send({ error: true });
         }
 
-        // A few of OpenAIs reasoning models support reasoning effort
+        // 直接透传 reasoning_effort，不再限制 OpenAI 模型白名单
         if (request.body.reasoning_effort && [CHAT_COMPLETION_SOURCES.CUSTOM, CHAT_COMPLETION_SOURCES.OPENAI].includes(request.body.chat_completion_source)) {
-            if (OPENAI_REASONING_EFFORT_MODELS.includes(request.body.model)) {
-                bodyParams['reasoning_effort'] = OPENAI_REASONING_EFFORT_MAP[request.body.reasoning_effort] ?? request.body.reasoning_effort;
-            }
+            bodyParams['reasoning_effort'] = OPENAI_REASONING_EFFORT_MAP[request.body.reasoning_effort] ?? request.body.reasoning_effort;
         }
 
         if (request.body.verbosity && [CHAT_COMPLETION_SOURCES.CUSTOM, CHAT_COMPLETION_SOURCES.OPENAI].includes(request.body.chat_completion_source)) {
